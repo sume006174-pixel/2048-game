@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#faf8ef">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="2048">
+  <meta name="description" content="本家ルール完全準拠のパズルゲーム 2048。iPhone Safari・ホーム画面アプリ(PWA)で快適に遊べるTOP100ランキング対応版。">
+  <title>2048</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & HUD -->
+    <header class="hud" aria-label="ゲーム情報と操作メニュー">
+      <div class="hud-top">
+        <div class="brand">
+          <h1 class="brand-title">2048</h1>
+          <span id="mode-badge" class="mode-badge mode-classic" role="status" aria-live="polite">
+            クラシック
+          </span>
+        </div>
+
+        <div class="stats-grid" aria-label="スコア情報">
+          <div class="stat-box stat-score">
+            <span class="stat-label">SCORE</span>
+            <span id="score-value" class="stat-value">0</span>
+            <div id="score-delta-layer" class="score-delta-layer" aria-hidden="true"></div>
+          </div>
+          <div class="stat-box stat-best">
+            <span class="stat-label">BEST</span>
+            <span id="best-value" class="stat-value">0</span>
+          </div>
+          <div class="stat-box stat-sub">
+            <span class="stat-label">最大タイル</span>
+            <span id="max-tile-value" class="stat-value">2</span>
+          </div>
+          <div class="stat-box stat-sub">
+            <span class="stat-label">手数</span>
+            <span id="moves-value" class="stat-value">0</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="action-bar" aria-label="ゲーム操作ボタン">
+        <button id="btn-ranking" type="button" class="action-btn btn-accent" aria-label="TOP100ランキングを開く">
+          <span class="btn-icon" aria-hidden="true">🏆</span>
+          <span class="btn-text">TOP100</span>
+        </button>
+        <button id="btn-undo" type="button" class="action-btn" aria-label="1手戻す（練習扱いになります）" disabled>
+          <span class="btn-icon" aria-hidden="true">↩</span>
+          <span class="btn-text">1手戻す</span>
+        </button>
+        <button id="btn-restart" type="button" class="action-btn" aria-label="新しくやり直す">
+          <span class="btn-icon" aria-hidden="true">↻</span>
+          <span class="btn-text">やり直す</span>
+        </button>
+        <button id="btn-sound" type="button" class="action-btn btn-icon-only" aria-label="効果音のON/OFF切替" aria-pressed="true">
+          <span id="sound-icon" class="btn-icon" aria-hidden="true">🔊</span>
+          <span id="sound-label" class="btn-text">音ON</span>
+        </button>
+        <button id="btn-help" type="button" class="action-btn btn-icon-only" aria-label="あそび方を見る">
+          <span class="btn-icon" aria-hidden="true">？</span>
+          <span class="btn-text">あそび方</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main 4x4 Game Board -->
+    <main class="board-stage">
+      <div id="board-wrapper" class="board-wrapper" role="application" aria-label="2048ゲーム盤面。スワイプまたは矢印キー・WASDでタイルを移動できます。">
+        <div class="grid-background" aria-hidden="true">
+          <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
+          <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
+          <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
+          <div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div><div class="grid-cell"></div>
+        </div>
+        <div id="tile-layer" class="tile-layer" aria-live="off"></div>
+
+        <!-- 2048 Win Overlay -->
+        <div id="overlay-win" class="board-overlay overlay-win" hidden role="dialog" aria-modal="true" aria-labelledby="win-title">
+          <div class="overlay-card">
+            <div class="overlay-badge">🎉 CONGRATULATIONS!</div>
+            <h2 id="win-title" class="overlay-title">2048 達成！</h2>
+            <p class="overlay-desc">見事2048タイルを完成させました。<br>このまま4096・8192を目指して続けられます。</p>
+            <div class="overlay-actions">
+              <button id="btn-continue" type="button" class="primary-btn">このまま続ける（エンドレス）</button>
+              <button id="btn-win-restart" type="button" class="secondary-btn">新しく始める</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Game Over Overlay -->
+        <div id="overlay-gameover" class="board-overlay overlay-gameover" hidden role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+          <div class="overlay-card">
+            <h2 id="gameover-title" class="overlay-title">GAME OVER</h2>
+            <div class="gameover-summary">
+              <div class="summary-item">
+                <span class="summary-label">SCORE</span>
+                <strong id="go-score" class="summary-value">0</strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">最大タイル</span>
+                <strong id="go-max-tile" class="summary-value">2</strong>
+              </div>
+              <div class="summary-item">
+                <span class="summary-label">手数</span>
+                <strong id="go-moves" class="summary-value">0</strong>
+              </div>
+            </div>
+
+            <!-- Classic mode ranking section -->
+            <div id="go-ranking-box" class="go-ranking-box">
+              <div id="go-submit-form" class="go-submit-form">
+                <label for="go-player-name" class="input-label">プレイヤー名（TOP100に記録）</label>
+                <div class="name-input-row">
+                  <input id="go-player-name" type="text" maxlength="16" placeholder="なまえを入力" autocomplete="nickname">
+                  <button id="btn-submit-score" type="button" class="primary-btn compact-btn">ランキングに記録</button>
+                </div>
+              </div>
+              <p id="go-ranking-status" class="go-ranking-status" aria-live="polite"></p>
+            </div>
+
+            <!-- Practice mode notice -->
+            <div id="go-practice-notice" class="go-practice-notice" hidden>
+              練習モード（1手戻す使用）のため、TOP100ランキング登録の対象外です。
+            </div>
+
+            <div class="overlay-actions">
+              <button id="btn-go-restart" type="button" class="primary-btn">もういちど遊ぶ</button>
+              <button id="btn-go-ranking" type="button" class="secondary-btn">🏆 TOP100を見る</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Footer hint & version -->
+    <footer class="app-footer">
+      <p class="footer-hint">スワイプ / 矢印キー / WASD でタイルを合体して <strong>2048</strong> を目指そう</p>
+      <span id="app-version" class="version-tag">v1.0</span>
+    </footer>
+  </div>
+
+  <!-- Confirm Modal (Undo first time / Restart) -->
+  <div id="modal-confirm" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-sheet modal-compact">
+      <h2 id="confirm-title" class="modal-title">確認</h2>
+      <p id="confirm-message" class="modal-body-text"></p>
+      <div class="modal-actions">
+        <button id="btn-confirm-cancel" type="button" class="secondary-btn">キャンセル</button>
+        <button id="btn-confirm-ok" type="button" class="primary-btn">実行する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOP100 Ranking Modal -->
+  <div id="modal-ranking" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="ranking-title">
+    <div class="modal-sheet modal-ranking">
+      <div class="modal-header">
+        <div>
+          <h2 id="ranking-title" class="modal-title">🏆 TOP100 ランキング</h2>
+          <p id="ranking-source-note" class="modal-subtitle"></p>
+        </div>
+        <button id="btn-close-ranking" type="button" class="modal-close" aria-label="閉じる">✕</button>
+      </div>
+
+      <div class="ranking-player-bar">
+        <label for="ranking-name-input" class="sr-only">プレイヤー名</label>
+        <input id="ranking-name-input" type="text" maxlength="16" placeholder="プレイヤー名を設定" autocomplete="nickname">
+        <button id="btn-save-name" type="button" class="secondary-btn compact-btn">名前保存</button>
+        <button id="btn-refresh-ranking" type="button" class="secondary-btn compact-btn" aria-label="ランキングを更新">更新</button>
+      </div>
+
+      <div id="ranking-list-container" class="ranking-list-container">
+        <p class="ranking-empty">読み込み中...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- How to Play Modal -->
+  <div id="modal-help" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="help-title" class="modal-title">あそび方</h2>
+        <button id="btn-close-help" type="button" class="modal-close" aria-label="閉じる">✕</button>
+      </div>
+      <div class="help-content">
+        <section class="help-section">
+          <h3>基本ルール（本家2048準拠）</h3>
+          <ul>
+            <li>上下左右に<strong>スワイプ</strong>（PCは矢印キー / WASD）すると、すべてのタイルが一気に滑ります。</li>
+            <li>同じ数字のタイルがぶつかると合体して<strong>2倍の数字</strong>になり、その数値がスコアに加算されます。</li>
+            <li>1回の移動で1つのタイルが合体できるのは<strong>1回まで</strong>です（例：<code>[2, 2, 4]</code> → <code>[4, 4]</code>）。</li>
+            <li>タイルが動いたターンのみ、空きマスに新しいタイル（2が90%、4が10%）が1枚出現します。</li>
+            <li><strong>2048</strong>を作ると達成！そのまま4096・8192以上のエンドレス挑戦もできます。</li>
+          </ul>
+        </section>
+        <section class="help-section">
+          <h3>クラシックモードと練習モード</h3>
+          <ul>
+            <li>通常は<strong>クラシックモード</strong>（やり直しなし）で開始され、ゲームオーバー時の記録が<strong>TOP100ランキング</strong>の対象になります。</li>
+            <li><strong>1手戻す（Undo）</strong>を1度でも使うと自動的に<strong>練習モード（ランキング対象外）</strong>に切り替わります。</li>
+            <li>プレイ中の盤面は自動保存されるため、アプリを閉じても続きから再開できます。</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-close-help-ok" type="button" class="primary-btn">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

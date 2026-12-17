@@ -1,0 +1,195 @@
+/**
+ * ============================================================================
+ * 2048 PWA - Googleスプレッドシート共有 TOP100 ランキング用 GAS バックエンド
+ * ============================================================================
+ *
+ * 【セットアップ手順】
+ * 1. Googleスプレッドシートを新規作成します。
+ * 2. メニュー「拡張機能」→「Apps Script」を開きます。
+ * 3. デフォルトのコードを削除し、このファイルの内容をすべて貼り付けて保存します。
+ * 4. 右上の「デプロイ」→「新しいデプロイ」をクリックします。
+ * 5. 種類で「ウェブアプリ」を選択し、以下を設定します：
+ *      - 次のユーザーとして実行：自分
+ *      - アクセスできるユーザー：全員
+ * 6. 「デプロイ」を押し、表示された「ウェブアプリURL（.../exec）」をコピーします。
+ * 7. app.js の先頭にある const RANKING_API_URL = ''; にコピーしたURLを貼り付けます。
+ *
+ * ※ 初回デプロイ時に権限承認画面が表示された場合は「詳細」→「（安全ではないページ）に移動」
+ *   から許可してください。
+ */
+
+const SHEET_NAME = 'Ranking';
+const MAX_TOP = 100;
+const HEADERS = ['id', 'name', 'score', 'maxTile', 'moves', 'timestamp'];
+
+/**
+ * シートを取得（存在しなければ自動作成してヘッダーを書き込む）
+ */
+function getRankingSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_NAME);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+/**
+ * ランキング配列を読み込む
+ */
+function readRankingEntries_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+
+  const values = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+  const entries = [];
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    const score = Number(row[2]);
+    if (!Number.isFinite(score) || score < 0) continue;
+    entries.push({
+      id: String(row[0] || ''),
+      name: String(row[1] || 'ななし'),
+      score: Math.floor(score),
+      maxTile: Math.floor(Number(row[3]) || 0),
+      moves: Math.floor(Number(row[4]) || 0),
+      timestamp: row[5] instanceof Date ? row[5].toISOString() : String(row[5] || ''),
+    });
+  }
+  return entries;
+}
+
+/**
+ * スコア降順 → 最大タイル降順 → 手数昇順 → 日時昇順 で並び替え
+ */
+function sortRankingEntries_(entries) {
+  entries.sort(function (a, b) {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.maxTile !== a.maxTile) return b.maxTile - a.maxTile;
+    if (a.moves !== b.moves) return a.moves - b.moves;
+    return String(a.timestamp).localeCompare(String(b.timestamp));
+  });
+  return entries;
+}
+
+/**
+ * プレイヤー名のサニタイズ
+ */
+function sanitizeName_(raw) {
+  const cleaned = String(raw || '')
+    .replace(/[\r\n\t]/g, ' ')
+    .trim()
+    .slice(0, 16);
+  return cleaned || 'ななし';
+}
+
+/**
+ * JSONレスポンス生成
+ */
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * GET: TOP100ランキング取得
+ */
+function doGet() {
+  try {
+    const sheet = getRankingSheet_();
+    const entries = sortRankingEntries_(readRankingEntries_(sheet)).slice(0, MAX_TOP);
+    return jsonResponse_({
+      ok: true,
+      ranking: entries,
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: String(err),
+      ranking: [],
+    });
+  }
+}
+
+/**
+ * POST: スコア登録（LockServiceで同時書き込み競合を防止し、上位MAX_TOP件のみ保持）
+ */
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+
+    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    const payload = JSON.parse(rawBody);
+
+    const score = Math.floor(Number(payload.score));
+    const maxTile = Math.floor(Number(payload.maxTile));
+    const moves = Math.floor(Number(payload.moves));
+
+    if (!Number.isFinite(score) || score < 0 || !Number.isFinite(maxTile) || maxTile < 2 || !Number.isFinite(moves) || moves < 0) {
+      return jsonResponse_({ ok: false, error: 'Invalid score payload' });
+    }
+
+    const entry = {
+      id: String(payload.id || ('r_' + Date.now() + '_' + Math.floor(Math.random() * 100000))),
+      name: sanitizeName_(payload.name),
+      score: score,
+      maxTile: maxTile,
+      moves: moves,
+      timestamp: new Date().toISOString(),
+    };
+
+    const sheet = getRankingSheet_();
+    const entries = readRankingEntries_(sheet);
+
+    // 同一gameIdの重複送信を防止
+    const existingIndex = entries.findIndex(function (item) {
+      return item.id && item.id === entry.id;
+    });
+    if (existingIndex >= 0) {
+      entries[existingIndex] = entry;
+    } else {
+      entries.push(entry);
+    }
+
+    const sorted = sortRankingEntries_(entries).slice(0, MAX_TOP);
+
+    // シートを上位MAX_TOP件でクリーンに書き戻す
+    const existingRows = sheet.getLastRow();
+    if (existingRows > 1) {
+      sheet.getRange(2, 1, existingRows - 1, HEADERS.length).clearContent();
+    }
+    if (sorted.length > 0) {
+      const rows = sorted.map(function (item) {
+        return [item.id, item.name, item.score, item.maxTile, item.moves, item.timestamp];
+      });
+      sheet.getRange(2, 1, rows.length, HEADERS.length).setValues(rows);
+    }
+
+    const rankIndex = sorted.findIndex(function (item) {
+      return item.id === entry.id;
+    });
+
+    return jsonResponse_({
+      ok: true,
+      rank: rankIndex >= 0 ? rankIndex + 1 : null,
+      ranking: sorted,
+    });
+  } catch (err) {
+    return jsonResponse_({
+      ok: false,
+      error: String(err),
+    });
+  } finally {
+    try {
+      lock.releaseLock();
+    } catch (_) {
+      // ignore
+    }
+  }
+}
